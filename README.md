@@ -101,7 +101,7 @@ A live test from a user shell (`ipconfig`, `systeminfo`, `net user`) fired the c
 
 ## Example rule
 
-This is a simplified version of the shimming rule. The live rule ID and some fields are changed. The same rule is in [`rules/example-tuning-rule.xml`](rules/example-tuning-rule.xml).
+This is a simplified version of the shimming rule. The live rule ID and some fields are changed. 
 
 ```xml
 <!-- 1010xx | 2026-11 | sdbinst -m -bg merging Microsoft's compat DB | only MS fix DB installed; SYSTEM via PcaSvc; manual run from cmd.exe still fires -->
