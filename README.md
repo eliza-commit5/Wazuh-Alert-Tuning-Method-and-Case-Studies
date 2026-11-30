@@ -2,7 +2,7 @@
 
 *Eliza Belcher · November 2026*
 
-My home lab runs Wazuh across five machines, and on a normal day it sends about eight alerts to my phone. When there are more than that, I can tell you exactly why. Getting there took a couple of weeks of tuning. I treated every suppression like a new detection: prove the activity is benign, write the rule as narrowly as possible, then make sure the malicious version still fires. The most interesting thing I found was that the last alert still pinging me on quiet days came from my own recon detection, and what was setting it off was my own monitoring agent.
+One of my home labs runs Wazuh across five machines, and on a normal day it sends about eight alerts to my phone. When there are more than that, I can tell you exactly why. Getting there took a couple of weeks of tuning. I treated every suppression like a new detection: prove the activity is benign, write the rule as narrowly as possible, then make sure the malicious version still fires. The most interesting thing I found was that the last alert still pinging me on quiet days came from my own recon detection, and what was setting it off was my own monitoring agent.
 
 *I've left out lab specifics on purpose: addresses, hostnames, accounts, where the deception tokens live, and the full ruleset.*
 
