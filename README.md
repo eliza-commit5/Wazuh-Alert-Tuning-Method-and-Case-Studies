@@ -1,10 +1,10 @@
-# Wazuh Alert Tuning: Method and Case Studies
+# Wazuh Alert Tuning: Method and Case Studies.
 
 *Eliza Belcher · November 2026*
 
-On a typical day, my home lab's Wazuh deployment sends 8 alerts to my phone (median, level 10+, 15 days), and every spike day in that window traces to a named cause. Getting there meant treating each suppression as detection engineering: evidence before any rule, matches on several fields, and a test proving the malicious variant still fires. The most useful finding was that the last thing paging me on quiet days was my own recon detection, triggered by my own monitoring agent.
+My home lab runs Wazuh across five machines, and on a normal day it sends about eight alerts to my phone. When there are more than that, I can tell you exactly why. Getting there took a couple of weeks of tuning. I treated every suppression like a new detection: prove the activity is benign, write the rule as narrowly as possible, then make sure the malicious version still fires. The most interesting thing I found was that the last alert still pinging me on quiet days came from my own recon detection, and what was setting it off was my own monitoring agent.
 
-*Lab specifics (addresses, hostnames, accounts, deception placements and the full ruleset) are deliberately left out.*
+*I've left out lab specifics on purpose: addresses, hostnames, accounts, where the deception tokens live, and the full ruleset.*
 
 ## The lab
 
@@ -31,77 +31,77 @@ flowchart LR
     T -->|direct, never through the server| CA
 ```
 
-Four Windows endpoints and the server itself run Wazuh agents, with Sysmon supplying process, file and registry telemetry. Velociraptor handles live response. The deception tokens alert through their own channel, so they keep working even if the server is down.
+All four Windows machines run Sysmon and the Wazuh agent, and the server runs an agent too. Velociraptor is there for when an alert needs a closer look on the endpoint itself. The deception tokens report through their own channel, so they keep working even if the server goes down.
 
 ## The problem
 
-At 6,644 alerts a day, nobody triages anything. That is about 4.6 alerts a minute, around the clock. In a SOC that volume trains analysts to skim, and skimming is how a real intrusion gets closed as "probably the updater again."
+The first full day I measured, Wazuh produced 6,644 alerts. That's roughly four or five a minute, around the clock. Nobody triages at that rate. In a real SOC, that kind of volume teaches analysts to skim, and skimming is how a real intrusion gets closed as "probably the updater again."
 
-The count was also inflated: the first day overlapped a Wazuh upgrade and a round of Windows updates. Measuring a normal day mattered as much as the first number.
+That number was also inflated, because the day overlapped a Wazuh upgrade and a round of Windows updates. So part of the job was figuring out what a normal day actually looked like.
 
-The noise was concentrated. Fifteen rules produced 80% of the volume, so tuning could start with those 15 rules instead of thousands of individual alerts.
+The good news was that the noise was concentrated. Fifteen rules accounted for 80% of it, which meant I could start with 15 rules instead of thousands of individual alerts.
 
 ## Method
 
-Every tuning decision goes through the same seven steps. No rule gets written until step 3 has a verdict backed by evidence.
+I run every tuning decision through the same steps, and I don't write a rule until I have a verdict I can back up.
 
-1. **Measure.** An aggregation in the indexer groups alerts by rule ID over a fixed window, with each rule's level, description and the agents producing it. That gives the top offenders and where they come from.
-2. **Drill down.** For each noisy rule, a second aggregation splits its alerts by the fields that explain it: the process (`image`), the file it wrote (`targetFilename`), its parent (`parentImage`) and the command line. A rule with 100 hits usually turns out to be one or two distinct behaviors.
-3. **Reach a verdict with evidence.** Benign is a conclusion, not a feeling. The evidence is things like Authenticode signatures, timestamps lined up against patch installs, what a file actually contains, and which account and parent ran it. Live response with Velociraptor answers what the alert alone can't.
-4. **Decide what to do:** mute (level 0), downgrade (still logged, out of the alert queue), leave it alone, or close it as a one-off with no rule.
-5. **Write the narrowest rule that covers the behavior.** It matches several fields at once, never the rule ID alone.
-6. **Verify both directions.** The benign case should drop. Reproducing a malicious variant should still fire at full severity.
-7. **Document it** in the rule's comment and in a tuning log: what it was, the date, and how it was verified.
+1. **Measure.** I aggregate alerts by rule over a fixed window, with each rule's level, description and which machines are producing it. That shows me the worst offenders and where they're coming from.
+2. **Drill down.** For each noisy rule, I break the alerts down by the fields that explain them: the process, the file it wrote, its parent process and the command line. A rule with 100 hits usually turns out to be one or two behaviors repeating.
+3. **Prove it's benign.** "Looks fine" isn't a verdict. I check signatures, line up timestamps against patch installs, look at what a file actually contains, and confirm which account and parent process ran it. Velociraptor fills in whatever the alert can't tell me.
+4. **Decide what to do.** The options are mute it, downgrade it (still logged, just out of the alert queue), leave it alone, or close it as a one-off and write no rule at all.
+5. **Write the narrowest rule I can.** It has to match several fields at once. I never suppress by rule ID alone.
+6. **Test both directions.** The benign activity should drop out, and a malicious version of the same thing should still fire at full severity.
+7. **Write down why.** Every rule gets a comment saying what it was, when I added it and how I verified it, and it goes in a tuning log.
 
 ## Principles
 
-- **Downgrade before you mute.** If the parent rule watches a real attack technique (shimming, DLL drops by the print spooler, process masquerading), the tuned events drop to a low level instead of zero. They stay searchable for hunting and investigations; they just stop paging anyone.
-- **Match on behavior, not on the rule.** A tuning rule pins the exact binary path, the command-line shape and, where it applies, the parent process and account. A look-alike binary in the wrong folder, or the right binary started by the wrong parent, still alerts.
-- **Leave the deviant variant alerting on purpose,** and test that it still does.
-- **Don't tune one-off events.** A single software install that floods a rule once is closed as benign. A suppression for something that won't recur only adds a blind spot.
-- **Keep it organized enough to scale.** Detections and tuning live in separate files, each with its own rule-ID range: detections in one block, Windows/Sysmon tuning in another, file-integrity tuning in a third, and network sources later. Every tuning rule opens with a one-line comment: `ID | date | what it was | how verified`.
-- **Tune in the management console and keep a versioned copy.** Rule changes happen in the dashboard, and the resulting files are committed to a local, offline repository.
+- **Downgrade before muting.** If the original rule is watching for a real attack technique, like shimming, DLL drops by the print spooler or process masquerading, I lower the level instead of silencing it. The events stay searchable for hunting and investigations; they just stop paging me.
+- **Match the behavior, not the rule.** A tuning rule pins the exact binary path, the shape of the command line, and the parent process and account where that matters. The same binary in the wrong folder, or started by the wrong parent, still alerts.
+- **Leave the suspicious variant alerting on purpose,** and test that it actually does.
+- **Don't tune one-off events.** If a single software install floods a rule once, I close it as benign. Writing a suppression for something that won't happen again just adds a blind spot.
+- **Stay organized.** Detections and tuning live in separate files with their own rule ID ranges, and every tuning rule starts with a one-line comment: `ID | date | what it was | how verified`. That matters more the more you tune.
+- **Make changes in one place and keep a copy.** Rules are edited in the Wazuh dashboard, and the files are backed up to a local, offline git repo.
 
 ## Case studies
 
-### A PrintNightmare rule firing on Patch Tuesday
+### A PrintNightmare alert on Patch Tuesday
 
-A laptop raised a high-severity "DLL created by the print spooler, possible PrintNightmare" alert. `spoolsv.exe` had written eight DLLs into `spool\drivers\x64\3\New`. That's exactly where a PrintNightmare payload lands, so the folder alone proved nothing.
+One of my laptops raised a high-severity alert: the print spooler had created a DLL, possible PrintNightmare. `spoolsv.exe` had written eight DLLs into `spool\drivers\x64\3\New`. That's exactly where a PrintNightmare payload would land, so the location alone told me nothing.
 
-Velociraptor showed that all eight DLLs were in-box Microsoft print driver files with valid Microsoft signatures. The writes happened two minutes after a cumulative update finished installing. The machine has only Microsoft print drivers installed.
+I pulled the files with Velociraptor. All eight were Microsoft's own print driver DLLs with valid Microsoft signatures, written two minutes after a cumulative update finished installing. That machine only has Microsoft print drivers on it.
 
-The verdict was benign: the spooler re-stages its in-box drivers after updates. The rule I wrote matches the spooler binary plus those eight file names, and **downgrades** them instead of muting them. Any other DLL the spooler drops in that folder still alerts at full severity, and the downgraded events stay searchable after every Patch Tuesday.
+So it was benign: Windows re-stages its built-in print drivers after updates. The rule I wrote matches the spooler plus those eight specific filenames, and it downgrades them rather than muting them. Any other DLL the spooler drops in that folder still alerts at full severity, and I can still search the downgraded events after every Patch Tuesday.
 
-### A shimming alert that was Microsoft's own fix database
+### A shimming alert that turned out to be Microsoft's own fix database
 
-A rule for application shimming (MITRE T1546.011) fired at high severity: `sdbinst.exe -m -bg`. Attackers use shim databases for persistence, so this alert deserved a real look.
+A rule for application shimming (MITRE T1546.011) fired at high severity on `sdbinst.exe -m -bg`. Attackers use shim databases for persistence, so I wanted a real answer on this one.
 
-The only installed shim database was Microsoft's own Application Compatibility Fix Database in `AppPatch\CustomSDB`. It ran as SYSTEM, started by the Program Compatibility Assistant service. The custom shim folder attackers typically use was empty.
+The only shim database installed was Microsoft's own Application Compatibility Fix Database in `AppPatch\CustomSDB`. It ran as SYSTEM, launched by the Program Compatibility Assistant service, and the custom shim folder attackers tend to use was empty.
 
-The tuning rule requires **five fields to match at once**: the exact binary path, the exact command line, the SYSTEM account, `svchost.exe` as the parent, and a parent command line naming that service. For the negative test, I ran the same command by hand from `cmd.exe`. It still fired at full severity.
+The tuning rule only applies when five things match at once: the exact binary path, the exact command line, the SYSTEM account, `svchost.exe` as the parent, and a parent command line naming that service. To test it, I ran the same command by hand from `cmd.exe`. It still fired at full severity, which is what I wanted.
 
-### The flood I chose not to tune
+### The flood I didn't tune
 
-Over one week, about 200 of 292 high-severity alerts traced back to a single event: installing one printer driver package on three machines. The installer unpacked executables into Temp, and the spooler wrote the vendor's DLLs.
+Over one week, about 200 of my 292 high-severity alerts came from a single thing: installing a printer driver package on three machines. The installer unpacked executables into Temp, and the spooler wrote the vendor's DLLs.
 
-It was all benign, and I wrote no rule for it. It won't recur, and suppressing it would have weakened the same PrintNightmare detection described above. What I did instead was check the installer itself: one copy had run from a folder where an installer had no reason to be. That called for a signature and hash check before closing it, not a suppression.
+All of it was benign, and I didn't write a rule for it. It won't happen again, and suppressing it would have weakened the same PrintNightmare detection from the first case. Instead, I looked at the installer itself. One copy had run from a folder where an installer had no business being, so I checked its signature and hash before closing it out.
 
-### My own detection, triggered by my own agent
+### My own detection, set off by my own agent
 
-Once the floods were explained, quiet days still paged me 3 to 7 times. Most of that was my own correlation rule: three or more discovery commands in 60 seconds by one user, firing for SYSTEM every day.
+Once the floods were explained, quiet days were still paging me three to seven times. Most of that came from a correlation rule I'd written: three or more discovery commands in 60 seconds by the same user. It was firing for SYSTEM every day.
 
-Breaking the events down by parent process showed the 32-bit Wazuh agent running `net user`. Because 32-bit `net.exe` hands off to `net1.exe`, every run counted twice. The same drill-down exposed a second problem: the detection fired on any `net.exe`, so `net stop` and `net start` on services counted as reconnaissance.
+When I broke the events down by parent process, the source was the Wazuh agent itself running `net user`. Because the agent is 32-bit, `net.exe` hands off to `net1.exe`, so every run counted twice. The same breakdown showed a second problem: my detection fired on any use of `net.exe`, so starting or stopping a service counted as reconnaissance.
 
-The fix came in two parts:
+I fixed it in two parts:
 
-- **Tighter detection.** `net` and `net1` now alert only with discovery subcommands (`user`, `group`, `localgroup`, `view`, `share`, `accounts`, `session`, `use`, `config`). The correlation rule counts both detection rules through a shared tag.
-- **A narrow downgrade for the agent's own check.** The parent must be the Wazuh agent and the command exactly `net user`. The `net1` child must come from 32-bit `net.exe` running exactly that. A `net user` typed in a normal 64-bit shell still alerts.
+- **I tightened the detection.** `net` and `net1` now only alert when they're used for discovery (`user`, `group`, `localgroup`, `view`, `share`, `accounts`, `session`, `use`, `config`). The correlation rule counts both detection rules through a shared tag.
+- **I downgraded the agent's own check, narrowly.** The parent has to be the Wazuh agent and the command has to be exactly `net user`. The `net1` child has to come from the 32-bit `net.exe` running that same command. If someone types `net user` in a normal 64-bit shell, it still alerts.
 
-A live test from a user shell (`ipconfig`, `systeminfo`, `net user`) fired the correlation alert to my phone within seconds.
+To test it, I ran `ipconfig`, `systeminfo` and `net user` from a regular user shell. The correlation alert hit my phone within seconds.
 
 ## Example rule
 
-This is a simplified version of the shimming rule. The live rule ID and some fields are changed. 
+Here's a simplified version of the shimming rule. I've changed the rule ID and trimmed a field.
 
 ```xml
 <!-- 1010xx | 2026-11 | sdbinst -m -bg merging Microsoft's compat DB | only MS fix DB installed; SYSTEM via PcaSvc; manual run from cmd.exe still fires -->
@@ -115,34 +115,34 @@ This is a simplified version of the shimming rule. The live rule ID and some fie
 </rule>
 ```
 
-The details that matter:
+A few things worth pointing out:
 
-- **`level="3"`, not `0`.** The event is still indexed and searchable; it just stays out of the alert queue and the phone notifications.
-- **Every condition has to match.** If any field differs (another binary path, other arguments, another account, another parent), the original rule fires at full severity.
-- **`\\+` for path separators.** Windows paths can reach the rule engine with single or doubled backslashes depending on the decoder, and this matches either form.
-- **The comment line is the audit trail.** Six months from now, "why is this downgraded?" has an answer.
+- **It's `level="3"`, not `0`.** The event still gets indexed and I can search for it. It just stays out of the alert queue and off my phone.
+- **Every condition has to match.** If anything is different, whether that's the path, the arguments, the account or the parent, the original rule fires at full severity.
+- **`\\+` handles the path separators.** Depending on the decoder, Windows paths can show up with single or doubled backslashes, and this matches both.
+- **The comment is the audit trail.** Six months from now, when I'm wondering why this is downgraded, the answer is right there.
 
 ## Results and lessons
 
-Total alert volume turned out to be the wrong scoreboard. Downgraded events stay indexed, and a lab that is still growing adds sources every week, so the total tracks activity rather than tuning. The number that matters is what reaches the phone: alerts at level 10 and above, per day.
+Total alert volume turned out to be the wrong thing to measure. Downgraded events still get indexed, and I've been adding sources to the lab every week, so the total mostly reflects how busy the lab was. What actually matters is what reaches my phone: alerts at level 10 and above, per day.
 
 ![Bar chart of level 10+ alerts per day, Nov 15 to 29, 2026: a median of 8 on normal days, with spikes of 117 to 156 on Nov 22 to 25 and 56 on Nov 29](images/alerts-per-day.png)
 
 *Source: Wazuh indexer query, level 10+ alerts per day, Nov 15–29, 2026 (UTC).*
 
-| Day (UTC) | Cause of the spike |
+| Day (UTC) | What caused the spike |
 | --- | --- |
-| Nov 29 | Printer driver install on a third laptop, plus deliberate detection tests |
+| Nov 29 | Printer driver install on a third laptop, plus my own detection testing |
 | Nov 25 | Vulnerability rescan after the server booted a new kernel |
-| Nov 24 | The same printer driver rollout, on the first laptop again |
-| Nov 23 | The driver rollout on a second laptop, plus a burst of benign svchost starts (now tuned) |
+| Nov 24 | The same printer driver rollout, back on the first laptop |
+| Nov 23 | The driver rollout on a second laptop, plus a burst of harmless svchost starts (now tuned) |
 | Nov 22 | The printer driver installer unpacking into Temp on the first laptop |
 
-What carries over to a production SOC:
+What I'd take into a production SOC:
 
-- **Measure what pages people, not raw volume.** Total counts mix tuning with growth and with deliberately kept low-level events; high-severity alerts per day is the number an analyst actually lives with.
-- **Every spike should have a name.** A day I cannot explain is the one worth an investigation.
-- **Tuning is detection engineering.** A suppression is a rule with its own blind spot, and it deserves evidence, a narrow match and a negative test.
-- **Your own tooling is part of the noise.** The monitoring agent itself was the last thing paging me on quiet days.
-- **Write down why.** A tuning log with verification notes keeps a ruleset trustworthy after its author moves on.
-- **Some floods should simply be closed.** Knowing when not to write a rule is part of the job.
+- **Measure what pages people, not total volume.** Totals mix tuning with growth and with low-level events you kept on purpose. High-severity alerts per day is the number an analyst actually feels.
+- **Every spike should have an explanation.** The day you can't explain is the one worth investigating.
+- **Tuning is detection engineering.** Every suppression creates a blind spot, so it deserves the same evidence, precision and testing as a new detection.
+- **Your own tools make noise too.** On quiet days, the last thing paging me was my own monitoring agent.
+- **Write down why.** A tuning log with verification notes is what keeps a ruleset trustworthy after the person who wrote it moves on.
+- **Some floods should just be closed.** Knowing when not to write a rule is part of the job.
